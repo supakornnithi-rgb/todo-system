@@ -880,8 +880,11 @@ function showToast(msg) {
 // ---------- rendering ----------
 function renderTabs() {
   document.querySelectorAll('#workspace-tabs .tab-btn').forEach(function (btn) {
-    btn.classList.toggle('active', btn.dataset.workspace === state.workspace);
+    // ST1: ขณะเปิดแผง Stash แท็บ Personal/Office เป็น inactive หมด (แท็บ Stash เป็นตัว active แทน)
+    btn.classList.toggle('active', !stashPanelOpen() && btn.dataset.workspace === state.workspace);
   });
+  var st = document.getElementById('stash-btn');
+  if (st) st.classList.toggle('active', stashPanelOpen());
 }
 
 function updateSomedayBtn() {
@@ -3009,15 +3012,15 @@ function openStashPanel() {
   header.className = 'stash-header';
   var h3 = document.createElement('h3');
   h3.textContent = STASH_ICON + ' Stash';
-  var closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'stash-close';
-  closeBtn.id = 'stash-close';
-  closeBtn.textContent = '✕';
-  closeBtn.setAttribute('aria-label', 'ปิด');
-  closeBtn.addEventListener('click', closeStashPanel);
+  var backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'stash-back';
+  backBtn.id = 'stash-back';
+  backBtn.textContent = '← กลับ';
+  backBtn.setAttribute('aria-label', 'กลับ');
+  backBtn.addEventListener('click', function () { requestCloseStash(); });
+  header.appendChild(backBtn);
   header.appendChild(h3);
-  header.appendChild(closeBtn);
   panel.appendChild(header);
 
   var inner = document.createElement('div');
@@ -3072,15 +3075,55 @@ function openStashPanel() {
 
   panel.appendChild(inner);
   document.body.appendChild(panel);
+  document.body.classList.add('stash-open'); // ยก topbar ให้อยู่เหนือแผง (เมนู ≡ ใช้ได้) และซ่อนแถว 2 ที่แผงทับ
+  positionStashPanel();
+  // ปุ่ม back ของมือถือ/เบราว์เซอร์ปิดแผงแทนที่จะออกจากหน้า — push entry เดียวเท่านั้น (ไม่ซ้ำถ้ามีอยู่แล้ว)
+  if (!(history.state && history.state.stashPanel)) history.pushState({ stashPanel: true }, '');
+  renderTabs();
   renderStash();
   loadStash();
 }
 
+function stashPanelOpen() { return !!document.getElementById('stash-panel'); }
+
+// แผงเริ่มใต้ .topbar-row1 (วัดตอนเปิด และวัดใหม่ตอน resize) เพื่อให้แท็บ/Someday/Dream/≡ ยังมองเห็นและกดได้
+function positionStashPanel() {
+  var p = document.getElementById('stash-panel');
+  var row1 = document.querySelector('.topbar-row1');
+  if (!p || !row1) return;
+  p.style.top = Math.max(0, Math.round(row1.getBoundingClientRect().bottom)) + 'px';
+}
+window.addEventListener('resize', positionStashPanel);
+
+// ปิดแผงตรงๆ (ไม่แตะ history) — ใช้โดย popstate และ sign-out
 function closeStashPanel() {
   closeStashEditModal();
   var p = document.getElementById('stash-panel');
   if (p) p.remove();
+  document.body.classList.remove('stash-open');
+  renderTabs();
 }
+
+// ทางปิดแผงทางเดียวของทุกปุ่ม (← กลับ, แท็บ Stash, Escape, แตะ Personal/Office/Someday/Dream):
+// ถ้ามี entry ของแผงใน history ให้ history.back() แล้ว popstate เป็นตัวปิดจริง + เรียก after ต่อ (อะซิงโครนัส)
+var stashAfterClose = null;
+function requestCloseStash(after) {
+  if (!stashPanelOpen()) { if (after) after(); return; }
+  if (history.state && history.state.stashPanel) {
+    stashAfterClose = after || null;
+    history.back();
+    return;
+  }
+  closeStashPanel();
+  if (after) after();
+}
+window.addEventListener('popstate', function () {
+  if (!stashPanelOpen()) return;
+  closeStashPanel();
+  var cb = stashAfterClose;
+  stashAfterClose = null;
+  if (cb) cb();
+});
 
 // ---- modal แก้ไข (ข้อความ + ป้าย) ----
 function openStashEditModal(id) {
@@ -3327,7 +3370,8 @@ function startPolling() {
 }
 
 // ---------- events ----------
-document.getElementById('dreams-btn').addEventListener('click', openDreamsPanel);
+// ST1: ขณะเปิด Stash การกด Dream/Someday ปิด Stash ก่อนแล้วค่อยทำงานปกติ
+document.getElementById('dreams-btn').addEventListener('click', function () { requestCloseStash(openDreamsPanel); });
 
 // ST1: ปุ่ม Stash (ซ่อนไว้จนกว่ารู้ว่า mode='stash' — ดู setupStashButton)
 (function () {
@@ -3337,16 +3381,28 @@ document.getElementById('dreams-btn').addEventListener('click', openDreamsPanel)
   label.className = 'btn-label';
   label.textContent = 'Stash';
   stashBtn.appendChild(label);
-  stashBtn.addEventListener('click', openStashPanel);
+  stashBtn.addEventListener('click', function () {
+    if (stashPanelOpen()) requestCloseStash(); else openStashPanel(); // กดแท็บ Stash ซ้ำ = ปิด
+  });
 })();
 
 document.getElementById('workspace-tabs').addEventListener('click', function (e) {
   var btn = e.target.closest('.tab-btn');
   if (!btn) return;
+  if (stashPanelOpen()) {
+    // ST1: แตะ Personal/Office ขณะเปิด Stash = ปิด Stash ก่อน แล้วสลับ workspace (ถ้าเป็นอันเดิมก็แค่ปิด)
+    var targetWs = btn.dataset.workspace;
+    requestCloseStash(function () { if (targetWs !== state.workspace) switchWorkspace(targetWs); });
+    return;
+  }
+  switchWorkspace(btn.dataset.workspace);
+});
+
+function switchWorkspace(workspace) {
   resetSelectState(); // UX4: สลับ workspace ออกจากโหมดเลือกหลายงานเสมอ (refreshUI หลังโหลดบอร์ดจะลบแถบเอง)
   closeDayPicker();
   updateSelectBar(); // ลบแถบเลือกหลายงานทันที ไม่รอบอร์ดใหม่โหลดเสร็จ
-  state.workspace = btn.dataset.workspace;
+  state.workspace = workspace;
   state.projectFilter = null; // project คนละชุดกันต่อ workspace เลยรีเซ็ต filter ทุกครั้งที่สลับ
   state.historyData = null; // ประวัติเป็นของแต่ละ workspace แยกกัน ต้องโหลดใหม่ตอนสลับ
   state.historyLoadedAt = null;
@@ -3357,7 +3413,7 @@ document.getElementById('workspace-tabs').addEventListener('click', function (e)
   tryRenderFromCache(state.workspace); // โชว์ของล่าสุดที่เคยเห็นทันที ระหว่างรอข้อมูลสดจริง
   loadBoard();
   renderTabs();
-});
+}
 
 document.getElementById('capture-form').addEventListener('submit', function (e) {
   e.preventDefault();
@@ -3406,8 +3462,10 @@ document.getElementById('stats-done-btn').addEventListener('click', function () 
 
 // UX2: ปุ่ม Someday บน topbar — เปิด/ปิดคอลัมน์ที่ 3 (desktop) หรือ bottom sheet (มือถือ)
 document.getElementById('someday-btn').addEventListener('click', function () {
-  state.somedayOpen = !state.somedayOpen;
-  refreshUI();
+  requestCloseStash(function () {
+    state.somedayOpen = !state.somedayOpen;
+    refreshUI();
+  });
 });
 
 // UX2: ปิด Someday sheet/column ด้วย Escape (ตามที่แผนระบุสำหรับ bottom sheet บนมือถือ ใช้ได้ทั้ง desktop ด้วย)
@@ -3416,7 +3474,7 @@ document.addEventListener('keydown', function (e) {
   if (e.key !== 'Escape') return;
   if (document.getElementById('daypicker')) { closeDayPicker(); return; }
   if (document.getElementById('stash-edit-modal')) { closeStashEditModal(); return; } // ST1
-  if (document.getElementById('stash-panel')) { closeStashPanel(); return; } // ST1
+  if (document.getElementById('stash-panel')) { requestCloseStash(); return; } // ST1
   if (document.getElementById('password-modal')) { closePasswordModal(); return; }
   if (state.selectMode) { exitSelectMode(); return; }
   if (state.somedayOpen) {

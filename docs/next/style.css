@@ -1751,27 +1751,39 @@ body.select-mode .pane-someday {
 }
 
 /* ---------- ST1: Stash — ปุ่มบน topbar + แผงเต็มจอ (ใช้ตัวแปรสีเดิม) ---------- */
-.stash-btn {
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-radius: 999px;
-  padding: 7px 10px;
-  font-size: 12.5px;
-  font-weight: 700;
+.stash-tab-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
-  flex-shrink: 0;
   white-space: nowrap;
 }
-.stash-btn[hidden] { display: none; }
-@media (max-width: 400px) {
-  .stash-btn .btn-label { display: none; }
-  .stash-btn { padding: 7px 8px; }
+.stash-tab-btn[hidden] { display: none; }
+.stash-tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
+/* จอแคบ (375px): บีบ padding/ฟอนต์ของแท็บให้ 3 แท็บ + Someday/Dream/≡ อยู่แถวเดียวไม่ตกบรรทัด */
+@media (max-width: 400px) {
+  .stash-tab-btn { padding: 8px 6px; font-size: 12px; }
+  .tabs .tab-btn { padding: 8px 6px; font-size: 12px; }
+}
+
+/* ขณะเปิด Stash: ยก topbar เหนือแผงเพื่อให้เมนู ≡ ใช้ได้ แล้วซ่อนแถว 2 (capture form) ที่แผงทับอยู่ */
+body.stash-open .topbar { z-index: 55; }
+body.stash-open .topbar .capture-form,
+body.stash-open .topbar .status-line { display: none; }
 
 .stash-panel {
   position: fixed;
-  inset: 0;
+  inset: 0; /* top ถูกเซ็ตด้วย JS ให้เริ่มใต้ .topbar-row1 (positionStashPanel) */
   background: var(--bg);
   z-index: 50; /* ต่ำกว่า toast/queue-status (60) และ modal (70) */
   display: flex;
@@ -1780,20 +1792,23 @@ body.select-mode .pane-someday {
 .stash-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
   padding: 10px 16px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .stash-header h3 { margin: 0; font-size: 17px; color: var(--text); }
-.stash-close {
+.stash-back {
   min-width: 44px;
   min-height: 44px;
+  padding: 0 14px 0 4px;
   border: none;
   background: transparent;
-  font-size: 20px;
-  color: var(--text-soft);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
   cursor: pointer;
+  white-space: nowrap;
 }
 .stash-inner {
   flex: 1;
