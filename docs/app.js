@@ -6,7 +6,7 @@ const DAY_NAMES = ['อา.', 'จ.', 'อ.', 'พ.', 'พฤ.', 'ศ.', 'ส.']
 const MONTH_NAMES = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 
 // ST1: ไอคอนของ Stash ใช้จากตัวแปรเดียวนี้ทุกที่ (เจ้าของอาจเปลี่ยนไอคอนทีหลัง)
-var STASH_ICON = '🗂';
+var STASH_ICON = '📥';
 
 // โทนสีสุภาพชุดเดียวกับธีมหลัก — แต่ละชื่อ project ได้สีคงที่ของตัวเองจากการ hash ชื่อ ไม่ต้องตั้งเอง
 // และไม่ต้องเก็บสีไว้ที่ backend (ชื่อเดิม = สีเดิมเสมอ ไม่ว่าจะเปิดจากเครื่องไหน)
@@ -766,7 +766,10 @@ var state = {
   stashLoading: false,
   stashFilter: 'all', // 'all' | 'pinned' | 'link' | 'tag:<ชื่อ>' | 'trash'
   stashSearch: '',
-  stashExpanded: new Set() // id ของการ์ดที่กด "ดูเพิ่ม" ไว้
+  stashExpanded: new Set(), // id ของการ์ดที่กด "ดูเพิ่ม" ไว้
+  // ST2: โหมดเลือกหลายรายการของ Stash (แยกจาก state.selectMode ของงาน)
+  stashSelectMode: false,
+  stashSelectedIds: new Set()
 };
 
 // คืนเฉพาะงานที่ตรงกับ project filter ที่เลือกอยู่ (คืนทั้งหมดถ้าไม่ได้เลือก filter)
@@ -2795,10 +2798,10 @@ function stashUpdate(id, fields) {
   queueOp(newOpKey('stash'), 'updateStash', { id: id, fields: fields });
 }
 
-function stashTrashItem(id) {
+function stashTrashItem(id, toastMsg) {
   stashPatchLocal(id, { trashed_at: new Date().toISOString() });
   renderStash();
-  showToast('ย้ายไปถังขยะแล้ว');
+  showToast(toastMsg || 'ย้ายไปถังขยะแล้ว');
   queueOp(newOpKey('stash'), 'trashStash', { id: id });
 }
 
@@ -2813,6 +2816,155 @@ function stashDeleteForever(id) {
   state.stash = state.stash.filter(function (it) { return it.id !== id; });
   renderStash();
   queueOp(newOpKey('stash'), 'deleteStash', { id: id });
+}
+
+// ---- ST2: โหมดเลือกหลายรายการ + คำสั่งรวม (1 คำสั่ง = 1 คิวต่อรายการ, optimistic, 1 toast) ----
+function stashToggleSelected(id) {
+  if (state.stashSelectedIds.has(id)) state.stashSelectedIds.delete(id);
+  else state.stashSelectedIds.add(id);
+  renderStash();
+}
+
+function stashEnterSelectMode() {
+  state.stashSelectMode = true;
+  state.stashSelectedIds = new Set();
+  renderStash();
+}
+
+// ออกจากโหมด + ล้างรายการที่เลือกเสมอ (ยกเลิก / Escape / ← กลับ / ปิดแผง / สลับแท็บ / ทำคำสั่งเสร็จ)
+function stashExitSelectMode() {
+  if (!state.stashSelectMode && state.stashSelectedIds.size === 0) return;
+  state.stashSelectMode = false;
+  state.stashSelectedIds = new Set();
+  renderStash();
+}
+
+// รายการที่เลือกอยู่ เรียงตามลำดับบนหน้าจอ (เฉพาะที่ยังมองเห็นภายใต้ตัวกรอง/ค้นหาปัจจุบัน)
+function stashSelectedItems() {
+  return stashVisibleItems().filter(function (it) { return state.stashSelectedIds.has(it.id); });
+}
+
+function stashSelectAllVisible() {
+  state.stashSelectedIds = new Set(stashVisibleItems().map(function (it) { return it.id; }));
+  renderStash();
+}
+
+// คิวเขียนต่อรายการ (ไม่ render/ไม่ toast) — ใช้ซ้ำในคำสั่งรวม
+function stashQueueTrash(id) {
+  stashPatchLocal(id, { trashed_at: new Date().toISOString() });
+  queueOp(newOpKey('stash'), 'trashStash', { id: id });
+}
+function stashQueueRestore(id) {
+  stashPatchLocal(id, { trashed_at: null });
+  queueOp(newOpKey('stash'), 'restoreStash', { id: id });
+}
+function stashQueueDelete(id) {
+  state.stash = state.stash.filter(function (it) { return it.id !== id; });
+  queueOp(newOpKey('stash'), 'deleteStash', { id: id });
+}
+function stashQueuePin(id, pinned) {
+  stashPatchLocal(id, { pinned: pinned });
+  queueOp(newOpKey('stash'), 'updateStash', { id: id, fields: { pinned: pinned } });
+}
+
+// ทำคำสั่งรวมกับรายการที่เลือก: N = 0 ไม่ทำอะไร (ไม่ส่งคำขอ ไม่ toast)
+function stashBulk(kind) {
+  var items = stashSelectedItems();
+  var n = items.length;
+  if (n === 0) return;
+  var msg;
+  if (kind === 'copy') {
+    var text = items.map(function (it) { return it.body; }).join('\n\n');
+    copyTextToClipboard(text).then(function (ok) {
+      if (!ok) { showToast('คัดลอกไม่สำเร็จ'); return; }
+      showToast('คัดลอก ' + n + ' รายการแล้ว');
+      stashExitSelectMode();
+    });
+    return;
+  }
+  if (kind === 'permanent') {
+    if (!confirm('ลบถาวร ' + n + ' รายการ? กู้คืนไม่ได้')) return;
+    items.forEach(function (it) { stashQueueDelete(it.id); });
+    msg = 'ลบถาวร ' + n + ' รายการ';
+  } else if (kind === 'restore') {
+    items.forEach(function (it) { stashQueueRestore(it.id); });
+    msg = 'กู้คืน ' + n + ' รายการ';
+  } else if (kind === 'done') {
+    items.forEach(function (it) { stashQueueTrash(it.id); });
+    msg = 'ย้ายไปถังขยะ ' + n + ' รายการ';
+  } else if (kind === 'trash') {
+    items.forEach(function (it) { stashQueueTrash(it.id); });
+    msg = 'ลบแล้ว ' + n + ' รายการ · กู้คืนได้ในถังขยะ 7 วัน';
+  } else if (kind === 'pin') {
+    var allPinned = items.every(function (it) { return it.pinned; });
+    items.forEach(function (it) { stashQueuePin(it.id, !allPinned); });
+    msg = (allPinned ? 'เลิกปักหมุด ' : 'ปักหมุด ') + n + ' รายการ';
+  } else {
+    return;
+  }
+  showToast(msg);
+  state.stashSelectMode = false;
+  state.stashSelectedIds = new Set();
+  renderStash();
+}
+
+// แถบล่างของโหมดเลือก (อยู่ในแผง Stash) — สร้างใหม่ทุกครั้งที่ renderStash
+function stashSelectBarRender(panel) {
+  var old = document.getElementById('stash-select-bar');
+  if (old) old.remove();
+  if (!state.stashSelectMode) return;
+  var inTrash = state.stashFilter === 'trash';
+  var sel = stashSelectedItems();
+  var n = sel.length;
+
+  var bar = document.createElement('div');
+  bar.className = 'stash-select-bar';
+  bar.id = 'stash-select-bar';
+
+  var top = document.createElement('div');
+  top.className = 'stash-select-top';
+  var count = document.createElement('span');
+  count.className = 'select-count';
+  count.id = 'stash-select-count';
+  count.textContent = 'เลือกแล้ว ' + n;
+  top.appendChild(count);
+  var allBtn = document.createElement('button');
+  allBtn.type = 'button';
+  allBtn.id = 'stash-select-all';
+  allBtn.textContent = 'เลือกทั้งหมด';
+  allBtn.addEventListener('click', stashSelectAllVisible);
+  top.appendChild(allBtn);
+  var cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.id = 'stash-select-cancel';
+  cancelBtn.textContent = 'ยกเลิก';
+  cancelBtn.addEventListener('click', stashExitSelectMode);
+  top.appendChild(cancelBtn);
+  bar.appendChild(top);
+
+  var acts = document.createElement('div');
+  acts.className = 'stash-select-actions';
+  function addAct(id, label, kind) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.id = id;
+    b.textContent = label;
+    b.disabled = (n === 0);
+    b.addEventListener('click', function () { stashBulk(kind); });
+    acts.appendChild(b);
+  }
+  if (inTrash) {
+    addAct('stash-bulk-restore', '↩ กู้คืน', 'restore');
+    addAct('stash-bulk-permanent', 'ลบถาวร', 'permanent');
+  } else {
+    var allPinned = n > 0 && sel.every(function (it) { return it.pinned; });
+    addAct('stash-bulk-done', '✓ เสร็จแล้ว', 'done');
+    addAct('stash-bulk-trash', '🗑 ลบ', 'trash');
+    addAct('stash-bulk-pin', allPinned ? 'เลิกปักหมุด' : '📌 ปักหมุด', 'pin');
+    addAct('stash-bulk-copy', '📋 คัดลอก', 'copy');
+  }
+  bar.appendChild(acts);
+  panel.appendChild(bar);
 }
 
 // ---- view ----
@@ -2918,7 +3070,23 @@ function stashCardEl(item, inTrash) {
       stashUpdate(item.id, { pinned: !item.pinned });
     }, item.pinned ? 'เลิกปักหมุด' : 'ปักหมุด'));
     acts.appendChild(stashActionBtn('✏️', 'edit', function () { openStashEditModal(item.id); }, 'แก้ไข'));
+    acts.appendChild(stashActionBtn('🗑', 'trash', function () {
+      stashTrashItem(item.id, 'ลบแล้ว · กู้คืนได้ในถังขยะ 7 วัน');
+    }, 'ลบ'));
     acts.appendChild(stashActionBtn('✓ เสร็จแล้ว', 'done', function () { stashTrashItem(item.id); }));
+  }
+  if (state.stashSelectMode) {
+    // ST2: โหมดเลือก — ซ่อนปุ่มของการ์ด แตะที่ใดก็ได้บนการ์ดเพื่อติ๊ก/เอาออก
+    var picked = state.stashSelectedIds.has(item.id);
+    card.classList.add('selectable');
+    if (picked) card.classList.add('selected');
+    var check = document.createElement('span');
+    check.className = 'stash-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = picked ? '✓' : '';
+    card.insertBefore(check, card.firstChild);
+    card.addEventListener('click', function () { stashToggleSelected(item.id); });
+    return card;
   }
   card.appendChild(acts);
   return card;
@@ -2947,6 +3115,7 @@ function stashChipsRender(container) {
     b.setAttribute('data-filter', d.id);
     b.textContent = d.label;
     b.addEventListener('click', function () {
+      if (state.stashFilter !== d.id) state.stashSelectedIds = new Set(); // ST2: เปลี่ยนตัวกรอง = ล้างที่เลือก
       state.stashFilter = d.id;
       renderStash();
     });
@@ -2959,6 +3128,18 @@ function renderStash() {
   var panel = document.getElementById('stash-panel');
   if (!panel) return;
   stashChipsRender(document.getElementById('stash-chips'));
+  var selBtn = document.getElementById('stash-select-btn');
+  if (selBtn) {
+    selBtn.classList.toggle('active', state.stashSelectMode);
+    selBtn.setAttribute('aria-pressed', state.stashSelectMode ? 'true' : 'false');
+  }
+  if (state.stashSelectedIds.size) {
+    // ตัดรายการที่ไม่อยู่ในมุมมองปัจจุบัน (ค้นหา/ลบจากที่อื่น) ออกจากที่เลือก
+    var visibleIds = {};
+    stashVisibleItems().forEach(function (it) { visibleIds[it.id] = true; });
+    state.stashSelectedIds.forEach(function (id) { if (!visibleIds[id]) state.stashSelectedIds.delete(id); });
+  }
+  stashSelectBarRender(panel);
 
   var list = document.getElementById('stash-list');
   list.textContent = '';
@@ -3019,8 +3200,11 @@ function openStashPanel() {
   backBtn.textContent = '← กลับ';
   backBtn.setAttribute('aria-label', 'กลับ');
   backBtn.addEventListener('click', function () { requestCloseStash(); });
-  header.appendChild(backBtn);
-  header.appendChild(h3);
+  var headerInner = document.createElement('div');
+  headerInner.className = 'stash-header-inner';
+  headerInner.appendChild(backBtn);
+  headerInner.appendChild(h3);
+  header.appendChild(headerInner);
   panel.appendChild(header);
 
   var inner = document.createElement('div');
@@ -3066,7 +3250,19 @@ function openStashPanel() {
   var chips = document.createElement('div');
   chips.className = 'stash-chips';
   chips.id = 'stash-chips';
-  inner.appendChild(chips);
+  var toolbar = document.createElement('div');
+  toolbar.className = 'stash-toolbar';
+  toolbar.appendChild(chips);
+  var selectBtn = document.createElement('button');
+  selectBtn.type = 'button';
+  selectBtn.id = 'stash-select-btn';
+  selectBtn.className = 'stash-select-btn';
+  selectBtn.textContent = '☑ เลือก';
+  selectBtn.addEventListener('click', function () {
+    if (state.stashSelectMode) stashExitSelectMode(); else stashEnterSelectMode();
+  });
+  toolbar.appendChild(selectBtn);
+  inner.appendChild(toolbar);
 
   var list = document.createElement('div');
   list.className = 'stash-list';
@@ -3098,6 +3294,8 @@ window.addEventListener('resize', positionStashPanel);
 // ปิดแผงตรงๆ (ไม่แตะ history) — ใช้โดย popstate และ sign-out
 function closeStashPanel() {
   closeStashEditModal();
+  state.stashSelectMode = false; // ST2: ปิดแผง/กลับ/สลับแท็บ = ออกจากโหมดเลือกและล้างที่เลือก
+  state.stashSelectedIds = new Set();
   var p = document.getElementById('stash-panel');
   if (p) p.remove();
   document.body.classList.remove('stash-open');
@@ -3474,6 +3672,7 @@ document.addEventListener('keydown', function (e) {
   if (e.key !== 'Escape') return;
   if (document.getElementById('daypicker')) { closeDayPicker(); return; }
   if (document.getElementById('stash-edit-modal')) { closeStashEditModal(); return; } // ST1
+  if (state.stashSelectMode && document.getElementById('stash-panel')) { stashExitSelectMode(); return; } // ST2
   if (document.getElementById('stash-panel')) { requestCloseStash(); return; } // ST1
   if (document.getElementById('password-modal')) { closePasswordModal(); return; }
   if (state.selectMode) { exitSelectMode(); return; }

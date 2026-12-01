@@ -107,13 +107,11 @@ body {
 .tabs {
   display: flex;
   gap: 6px;
-  min-width: 0;
-  flex-shrink: 1;
+  flex-shrink: 0; /* ST2: 3 แท็บห้ามถูกบีบ/ซ้อนกัน — ให้ .topbar-spacer รับพื้นที่ที่เหลือแทน */
 }
 
 .tab-btn {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   padding: 8px 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -158,8 +156,8 @@ body {
 }
 
 /* UX2 constraint: จอ 375px ต้องไม่มี scroll แนวนอน — ตัดคำ (Someday/Dream) ทิ้งเหลือแค่ไอคอน+ตัวเลข
-   ที่ความกว้างแคบมากๆ เช่น "🗂 13", "🌟" */
-@media (max-width: 400px) {
+   ST2: ขยายเป็น <=520px (เว็บเบราว์เซอร์ในแอพ LINE บน Android ฟอนต์ระบบใหญ่ ~411px แล้วแถวแรกล้น) */
+@media (max-width: 520px) {
   .someday-btn .btn-label,
   .dreams-btn .btn-label {
     display: none;
@@ -168,6 +166,11 @@ body {
   .dreams-btn {
     padding: 7px 8px;
   }
+  .topbar { padding-left: 10px; padding-right: 10px; }
+  .topbar-row1 { gap: 4px; }
+  .tabs { gap: 4px; }
+  .tabs .tab-btn,
+  .tabs .stash-tab-btn { padding: 8px 7px; font-size: 12.5px; }
 }
 
 .menu-wrap {
@@ -1752,8 +1755,7 @@ body.select-mode .pane-someday {
 
 /* ---------- ST1: Stash — ปุ่มบน topbar + แผงเต็มจอ (ใช้ตัวแปรสีเดิม) ---------- */
 .stash-tab-btn {
-  flex: 1 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
   padding: 8px 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -1770,10 +1772,13 @@ body.select-mode .pane-someday {
   border-color: var(--accent);
   color: #fff;
 }
-/* จอแคบ (375px): บีบ padding/ฟอนต์ของแท็บให้ 3 แท็บ + Someday/Dream/≡ อยู่แถวเดียวไม่ตกบรรทัด */
+/* จอแคบมาก (<=400px): บีบ padding/ฟอนต์ของแท็บเพิ่ม (กฎ <=520px อยู่ที่ส่วน topbar ด้านบน) */
 @media (max-width: 400px) {
-  .stash-tab-btn { padding: 8px 6px; font-size: 12px; }
-  .tabs .tab-btn { padding: 8px 6px; font-size: 12px; }
+  .tabs .stash-tab-btn,
+  .tabs .tab-btn { padding: 8px 5px; font-size: 12px; }
+  .someday-btn,
+  .dreams-btn { padding: 7px 6px; }
+  .topbar-row1 { gap: 3px; }
 }
 
 /* ขณะเปิด Stash: ยก topbar เหนือแผงเพื่อให้เมนู ≡ ใช้ได้ แล้วซ่อนแถว 2 (capture form) ที่แผงทับอยู่ */
@@ -1790,12 +1795,20 @@ body.stash-open .topbar .status-line { display: none; }
   flex-direction: column;
 }
 .stash-header {
+  padding: 10px 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+/* ST2: เนื้อหาในหัวแผงจัดแนวเดียวกับ .stash-inner (max-width + กึ่งกลาง + padding ข้าง 16px เท่ากัน) */
+.stash-header-inner {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 16px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 0 16px;
+  box-sizing: border-box;
 }
 .stash-header h3 { margin: 0; font-size: 17px; color: var(--text); }
 .stash-back {
@@ -1942,3 +1955,82 @@ body.stash-open .topbar .status-line { display: none; }
   box-sizing: border-box;
 }
 .stash-edit-modal textarea:focus { outline: none; border-color: var(--accent); }
+
+/* ---------- ST2: ลบการ์ด + โหมดเลือกหลายรายการ ---------- */
+.stash-toolbar { display: flex; align-items: flex-start; gap: 8px; }
+.stash-toolbar .stash-chips { flex: 1 1 auto; min-width: 0; }
+.stash-select-btn {
+  flex: 0 0 auto;
+  margin: 10px 0;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stash-select-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stash-act.trash { color: #b3402f; }
+.stash-card.selectable { cursor: pointer; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 10px; }
+.stash-card.selectable > * { flex: 1 1 100%; min-width: 0; }
+.stash-card.selectable > .stash-check { flex: 0 0 24px; }
+.stash-card.selectable > .stash-meta { flex: 1 1 0; }
+.stash-card.selected { border-color: var(--accent); background: var(--accent-soft); }
+.stash-check {
+  width: 24px;
+  height: 24px;
+  box-sizing: border-box;
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: #fff;
+  font-size: 15px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+}
+.stash-card.selected .stash-check { background: var(--accent); border-color: var(--accent); }
+.stash-select-bar {
+  flex: 0 0 auto; /* อยู่ท้าย flex column ของแผง = ติดขอบล่างเสมอ (รายการเลื่อนอยู่ใน .stash-inner) */
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -4px 20px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stash-select-top { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.stash-select-top button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stash-select-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.stash-select-actions button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: #fff;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  padding: 0 6px;
+}
+.stash-select-actions button:disabled { opacity: 0.45; cursor: default; }
