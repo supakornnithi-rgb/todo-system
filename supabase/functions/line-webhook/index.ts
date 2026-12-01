@@ -16,6 +16,11 @@
 //   (ไม่แตะข้อมูลใด ๆ) ลงทะเบียนคนใหม่ด้วย supabase/L2P7_register_template.sql
 //   fallback: ถ้าหาในตารางไม่เจอ/query พัง และผู้ส่งตรงกับ LINE_USER_ID และตั้ง OWNER_ID ไว้ -> ใช้ OWNER_ID
 //   (เจ้าของใช้งานได้ต่อแม้ตารางหายหรือว่าง)
+// ST1: คอลัมน์ line_users.mode — 'tasks' (ค่าเริ่มต้น) = ข้อความพิมพ์เป็นคำสั่งงานเหมือนเดิม ;
+//   'stash' (เจ้าของ) = ข้อความตัวอักษรทุกข้อความถูกเก็บเข้าตาราง stash_items (แฮชแท็กต้นข้อความ = ป้าย) แล้วตอบพร้อมปุ่ม
+//   "เปิด Stash" ; ข้อความที่ไม่ใช่ตัวอักษร (รูป/ไฟล์/สติกเกอร์) ตอบว่าเก็บไม่ได้ ; ปุ่ม ✓ (postback) ยังใช้เส้นทางคำสั่งงานเดิม
+//   ผู้ส่งที่ตกไปใช้ fallback env (ไม่พบในตาราง) ถือเป็นเจ้าของ = stash
+//   ให้ Pink ใช้ Stash ด้วยในภายหลัง: update public.line_users set mode='stash' where display_name='Pink';
 // SUPABASE_URL และ SUPABASE_SERVICE_ROLE_KEY มาจาก Edge Function runtime เองอัตโนมัติ ไม่ต้องตั้งเอง
 //
 // คำสั่ง deploy:
@@ -32,6 +37,11 @@ import {
   verifyLineSignature,
   resolveUserId,
   formatUnregisteredReply,
+  parseStashText,
+  formatStashSavedReply,
+  buildStashQuickReply,
+  resolveLineMode,
+  STASH_UNSUPPORTED_REPLY,
 } from './logic.js';
 
 const LINE_REPLY_URL = 'https://api.line.me/v2/bot/message/reply'; // Line.gs:15
@@ -47,7 +57,7 @@ function supabaseClient_() {
   return createClient(url, key);
 }
 
-async function callLineReply_(replyToken: string, text: string): Promise<void> {
+async function callLineReply_(replyToken: string, text: string, quickReply?: unknown): Promise<void> {
   const token = Deno.env.get('LINE_CHANNEL_ACCESS_TOKEN')!;
   const res = await fetch(LINE_REPLY_URL, {
     method: 'POST',
@@ -55,7 +65,11 @@ async function callLineReply_(replyToken: string, text: string): Promise<void> {
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + token,
     },
-    body: JSON.stringify({ replyToken, messages: [{ type: 'text', text }] }),
+    // quickReply ใส่เฉพาะเมื่อส่งมา (ST1) — การเรียกเดิมทั้งหมดได้ body เหมือนเดิมทุกไบต์
+    body: JSON.stringify({
+      replyToken,
+      messages: [quickReply ? { type: 'text', text, quickReply } : { type: 'text', text }],
+    }),
   });
   if (!res.ok) {
     // ไม่ push แทน (ตาม CONSTRAINTS: ห้าม push จาก Edge Function เด็ดขาด) แค่ log ไว้เท่านั้น — Task 3 ข้อ 4
@@ -176,9 +190,12 @@ async function processEvent_(
 ): Promise<void> {
   let text: string | undefined;
   let isPostback = false;
+  let isOtherMessage = false; // ST1: ข้อความที่ไม่ใช่ตัวอักษร (รูป/วิดีโอ/เสียง/ไฟล์/สติกเกอร์/ตำแหน่ง)
 
   if (event.type === 'message' && event.message && event.message.type === 'text') {
     text = (event.message.text || '').trim(); // Line.gs:50
+  } else if (event.type === 'message' && event.message) {
+    isOtherMessage = true; // ผู้ใช้ mode='tasks' ยังถูกข้ามเงียบๆ เหมือนเดิม (ตัดสินหลังรู้ mode ด้านล่าง)
   } else if (event.type === 'postback' && event.postback) {
     text = (event.postback.data || '').trim(); // Line.gs:52
     isPostback = true;
@@ -199,10 +216,11 @@ async function processEvent_(
     // L2P7: หา user_id ของผู้ส่งจากตาราง line_users (ไม่ใช่ allowlist คนเดียวอีกต่อไป)
     let lookupUserId: string | null = null;
     let lookupError: unknown = null;
+    let lookupMode: string | null = null;
     {
       const { data, error } = await supabase
         .from('line_users')
-        .select('user_id')
+        .select('user_id, mode')
         .eq('line_user_id', userId)
         .maybeSingle();
       if (error) {
@@ -210,6 +228,7 @@ async function processEvent_(
         console.error('ค้น line_users ล้มเหลว (ใช้ fallback เจ้าของถ้าตรงเงื่อนไข):', error.message);
       } else if (data) {
         lookupUserId = (data as any).user_id;
+        lookupMode = (data as any).mode ?? null;
       }
     }
     const ownerId = resolveUserId({
@@ -219,6 +238,12 @@ async function processEvent_(
       envLineUserId,
       envOwnerId,
     });
+    // ST1: ตกไปใช้ fallback env = เจ้าของ -> stash ; นอกนั้นดูจากคอลัมน์ mode
+    const usedFallback = !lookupUserId && !!ownerId;
+    const mode = resolveLineMode({ lookupMode, usedFallback });
+    if (isOtherMessage && (!ownerId || mode !== 'stash')) {
+      return; // ไม่ใช่ข้อความตัวอักษรและไม่ใช่ผู้ใช้ stash -> ข้ามเงียบๆ เหมือนพฤติกรรมเดิม (ไม่แม้แต่ตอบรหัส LINE)
+    }
     if (!ownerId) {
       // ยังไม่ลงทะเบียน: ตอบรหัส LINE กลับ (reply ฟรี) แล้วจบ — ไม่เขียน line_events ไม่แตะ tasks
       // เพื่อให้หลังลงทะเบียนแล้วส่ง event เดิมซ้ำ (retry) ยังทำงานได้
@@ -236,6 +261,25 @@ async function processEvent_(
         if (error.code === '23505') return; // เคยประมวลผลแล้ว ข้าม
         throw new Error(error.message); // ล้มเหลวด้วยเหตุอื่น (เช่น DB ล่ม) — ตกไปที่ catch ชั้นนอกสุด
       }
+    }
+
+    if (mode === 'stash' && !isPostback) {
+      if (isOtherMessage) {
+        await callLineReply_(replyToken, STASH_UNSUPPORTED_REPLY); // ไม่เขียน DB
+        return;
+      }
+      // เก็บข้อความเข้า Stash — error ของ DB ให้ throw ตกไป catch ชั้นนอก ("เกิดข้อผิดพลาด: ...")
+      const parsed = parseStashText(text as string);
+      if (!parsed.ok) {
+        await callLineReply_(replyToken, parsed.error as string);
+        return;
+      }
+      const { error } = await supabase
+        .from('stash_items')
+        .insert({ user_id: ownerId, body: parsed.body, tags: parsed.tags, source: 'line' });
+      if (error) throw new Error(error.message);
+      await callLineReply_(replyToken, formatStashSavedReply(parsed.tags), buildStashQuickReply());
+      return;
     }
 
     // ชั้นในนี้เทียบเท่า processLineEvent_ ของ Line.gs:79-86 พอดี — ความล้มเหลว "ปกติ" ของคำสั่ง

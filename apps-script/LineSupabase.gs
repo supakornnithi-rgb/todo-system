@@ -69,7 +69,7 @@ function collectLineTasksSupabase_(workspace, todayIso, userId) {
  */
 function getLineRecipients_() {
   try {
-    var res = supabaseRequest_('GET', '/rest/v1/line_users?select=line_user_id,user_id,display_name', null, null);
+    var res = supabaseRequest_('GET', '/rest/v1/line_users?select=line_user_id,user_id,display_name,daily_summary', null, null);
     var rows = JSON.parse(res.text);
     if (rows && rows.length > 0) return rows;
     Logger.log('ตาราง line_users ว่าง — ใช้เจ้าของคนเดียวแทน');
@@ -154,6 +154,11 @@ function sendDailySummarySupabase() {
   recipients.forEach(function (r) {
     var name = r.display_name || r.line_user_id;
     try {
+      // ST1: ปิดสรุปงานรายคนด้วย line_users.daily_summary=false (undefined/ไม่มีคอลัมน์ เช่นเจ้าของจาก env fallback = ไม่ข้าม)
+      if (r.daily_summary === false) {
+        Logger.log('ข้ามการส่งสรุปงานให้ ' + name + ' (ปิดสรุปงานไว้ใน line_users.daily_summary)');
+        return;
+      }
       var isOwner = isOwnerRecipient_(r);
       if (isOwner && isWeekendIso_(todayIso)) {
         Logger.log('ข้ามการส่งสรุปงานให้ ' + name + ' (วันหยุดเสาร์-อาทิตย์ แจ้งเฉพาะจันทร์-ศุกร์)');

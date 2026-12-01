@@ -1,7 +1,7 @@
 // L2P4: ชื่อ cache ต้องไม่ชนกับของแอปเดิมที่ docs/ root — ต่อ prefix ตาม scope ของตัวเอง
-// ('.../next/' -> 'todo-system-next-v3', root -> 'todo-system-v3') เพื่อให้ทั้งสอง service worker
+// ('.../next/' -> 'todo-system-next-v4', root -> 'todo-system-v4') เพื่อให้ทั้งสอง service worker
 // อยู่ร่วม origin เดียวกันได้โดยไม่ลบ cache ของกันและกันตอน activate (ดู activate ด้านล่าง)
-const CACHE_NAME = 'todo-system-' + (self.registration.scope.indexOf('/next/') !== -1 ? 'next-' : '') + 'v3';
+const CACHE_NAME = 'todo-system-' + (self.registration.scope.indexOf('/next/') !== -1 ? 'next-' : '') + 'v4';
 const APP_SHELL = [
   './',
   './index.html',

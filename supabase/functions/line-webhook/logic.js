@@ -251,3 +251,48 @@ export async function verifyLineSignature(secret, rawBody, signatureB64) {
   var expectedB64 = arrayBufferToBase64_(sigBuf);
   return timingSafeEqualStr_(expectedB64, signatureB64);
 }
+
+// ---------- ST1: Stash (เก็บข้อความ/ลิงก์ที่ส่งเข้า LINE ของผู้ใช้ที่ mode='stash') ----------
+
+export const STASH_UNSUPPORTED_REPLY = '🗂 Stash เก็บได้เฉพาะข้อความและลิงก์ (รูป ไฟล์ สติกเกอร์ ไม่ได้เก็บ)';
+export const STASH_APP_URL = 'https://supakornnithi-rgb.github.io/todo-system/?view=stash';
+
+/**
+ * แปลงข้อความดิบเป็น { ok, body, tags } — แฮชแท็กที่ "ต้นข้อความ" ติดกันเป็นป้าย (ตัวพิมพ์เล็ก ไม่ซ้ำ เรียงตามลำดับ)
+ * แฮชแท็กที่อยู่ที่อื่นในข้อความคงอยู่ใน body ตามเดิม ; ข้อความว่าง/ยาวเกิน 10000 -> { ok:false, error }
+ * (ต้องเหมือน parseStashText ใน docs/next/app.js ทุกประการ — T2 ทดสอบกับ fixtures ชุดเดียวกัน)
+ */
+export function parseStashText(text) {
+  var rest = String(text == null ? '' : text).trim();
+  var tags = [];
+  var re = /^#([^\s#]{1,30})(?=\s|$)/;
+  var m;
+  while ((m = re.exec(rest)) !== null) {
+    var tag = m[1].toLowerCase();
+    if (tags.indexOf(tag) === -1) tags.push(tag);
+    rest = rest.slice(m[0].length).replace(/^\s+/, '');
+  }
+  var body = rest.trim();
+  if (!body) return { ok: false, error: 'ไม่มีข้อความให้เก็บ' };
+  if (body.length > 10000) return { ok: false, error: 'ข้อความยาวเกิน 10000 ตัวอักษร' };
+  return { ok: true, body: body, tags: tags };
+}
+
+// ข้อความตอบเมื่อเก็บเข้า Stash สำเร็จ (บรรทัดที่ 2 แสดงป้ายถ้ามี)
+export function formatStashSavedReply(tags) {
+  var s = '🗂 เก็บเข้า Stash แล้ว';
+  if (tags && tags.length) s += '\nป้าย: ' + tags.map(function (t) { return '#' + t; }).join(' ');
+  return s;
+}
+
+// ปุ่ม quick reply เปิดหน้า Stash ในแอพ
+export function buildStashQuickReply() {
+  return { items: [{ type: 'action', action: { type: 'uri', label: 'เปิด Stash', uri: STASH_APP_URL } }] };
+}
+
+// เลือกโหมดของผู้ส่ง: fallback (ไม่พบใน line_users แต่ตรง env เจ้าของ) = เจ้าของ = stash ; ไม่รู้จัก/null -> tasks
+export function resolveLineMode(args) {
+  args = args || {};
+  if (args.usedFallback === true) return 'stash';
+  return args.lookupMode === 'stash' ? 'stash' : 'tasks';
+}
