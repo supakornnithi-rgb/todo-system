@@ -296,3 +296,22 @@ export function resolveLineMode(args) {
   if (args.usedFallback === true) return 'stash';
   return args.lookupMode === 'stash' ? 'stash' : 'tasks';
 }
+
+// ---------- ST2: ปุ่มในการ์ด Stash carousel (postback) ----------
+
+export const STASH_POSTBACK_GONE_REPLY = 'รายการนี้ถูกย้ายไปถังขยะหรือถูกลบไปแล้ว';
+
+// 'stash:done:<uuid>' / 'stash:trash:<uuid>' -> { action, id } ; รูปแบบอื่นทุกชนิด -> null
+export function parseStashPostback(data) {
+  var m = /^stash:(done|trash):([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/.exec(String(data == null ? '' : data));
+  if (!m) return null;
+  return { action: m[1], id: m[2] };
+}
+
+// ข้อความตอบหลังกดปุ่ม ✓ / 🗑 ในการ์ด — ตัดข้อความเหลือ 60 ตัวแรก (ยุบช่องว่าง)
+export function formatStashPostbackReply(action, body) {
+  var flat = String(body == null ? '' : body).replace(/\s+/g, ' ').trim();
+  var snippet = flat.length > 60 ? flat.slice(0, 60) + '…' : flat;
+  if (action === 'done') return '✓ เสร็จแล้ว: ' + snippet + '\n(ย้ายไปถังขยะ กู้คืนได้ใน 7 วัน)';
+  return '🗑 ลบแล้ว: ' + snippet + '\n(กู้คืนได้ในถังขยะ 7 วัน)';
+}

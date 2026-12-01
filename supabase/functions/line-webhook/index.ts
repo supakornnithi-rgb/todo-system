@@ -19,6 +19,9 @@
 // ST1: คอลัมน์ line_users.mode — 'tasks' (ค่าเริ่มต้น) = ข้อความพิมพ์เป็นคำสั่งงานเหมือนเดิม ;
 //   'stash' (เจ้าของ) = ข้อความตัวอักษรทุกข้อความถูกเก็บเข้าตาราง stash_items (แฮชแท็กต้นข้อความ = ป้าย) แล้วตอบพร้อมปุ่ม
 //   "เปิด Stash" ; ข้อความที่ไม่ใช่ตัวอักษร (รูป/ไฟล์/สติกเกอร์) ตอบว่าเก็บไม่ได้ ; ปุ่ม ✓ (postback) ยังใช้เส้นทางคำสั่งงานเดิม
+// ST2: การ์ด Stash carousel ที่ Apps Script push ให้ผู้ใช้ mode='stash' มีปุ่ม postback 2 แบบ:
+//   'stash:done:<uuid>' และ 'stash:trash:<uuid>' -> ย้ายรายการ (ของเจ้าของ event เท่านั้น) ไปถังขยะ (trashed_at = now())
+//   แล้วตอบข้อความยืนยัน ; ถ้ารายการไม่อยู่/ถูกย้ายไปแล้ว ตอบ STASH_POSTBACK_GONE_REPLY ; postback แบบอื่นใช้เส้นทางเดิม
 //   ผู้ส่งที่ตกไปใช้ fallback env (ไม่พบในตาราง) ถือเป็นเจ้าของ = stash
 //   ให้ Pink ใช้ Stash ด้วยในภายหลัง: update public.line_users set mode='stash' where display_name='Pink';
 // SUPABASE_URL และ SUPABASE_SERVICE_ROLE_KEY มาจาก Edge Function runtime เองอัตโนมัติ ไม่ต้องตั้งเอง
@@ -41,7 +44,10 @@ import {
   formatStashSavedReply,
   buildStashQuickReply,
   resolveLineMode,
+  parseStashPostback,
+  formatStashPostbackReply,
   STASH_UNSUPPORTED_REPLY,
+  STASH_POSTBACK_GONE_REPLY,
 } from './logic.js';
 
 const LINE_REPLY_URL = 'https://api.line.me/v2/bot/message/reply'; // Line.gs:15
@@ -260,6 +266,28 @@ async function processEvent_(
       if (error) {
         if (error.code === '23505') return; // เคยประมวลผลแล้ว ข้าม
         throw new Error(error.message); // ล้มเหลวด้วยเหตุอื่น (เช่น DB ล่ม) — ตกไปที่ catch ชั้นนอกสุด
+      }
+    }
+
+    // ST2: ปุ่มในการ์ด Stash (เฉพาะ mode stash) — de-dup ด้านบนทำงานก่อนแล้ว
+    if (mode === 'stash' && isPostback) {
+      const sp = parseStashPostback(text as string);
+      if (sp) {
+        const { data, error } = await supabase
+          .from('stash_items')
+          .update({ trashed_at: new Date().toISOString() })
+          .eq('id', sp.id)
+          .eq('user_id', ownerId)
+          .is('trashed_at', null)
+          .select('body');
+        if (error) throw new Error(error.message);
+        const rows = (data as any[]) || [];
+        if (rows.length === 0) {
+          await callLineReply_(replyToken, STASH_POSTBACK_GONE_REPLY);
+        } else {
+          await callLineReply_(replyToken, formatStashPostbackReply(sp.action, rows[0].body));
+        }
+        return;
       }
     }
 

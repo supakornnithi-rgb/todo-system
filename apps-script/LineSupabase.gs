@@ -60,6 +60,109 @@ function collectLineTasksSupabase_(workspace, todayIso, userId) {
   });
 }
 
+// ---------- ST2: Stash carousel (ส่งแทนสรุปงานให้ผู้ใช้ที่ line_users.mode='stash') ----------
+
+var STASH_APP_URL_ = 'https://supakornnithi-rgb.github.io/todo-system/?view=stash';
+
+/**
+ * สร้าง Flex carousel ของรายการ Stash (pure ไม่มี I/O) — items เรียงมาแล้ว (ปักหมุดก่อน แล้วใหม่สุด) ไม่เกิน 10
+ * 1 รายการ = 1 bubble + bubble สุดท้าย "เปิด Stash" ; รายการที่ body ว่างหลังตัดช่องว่างจะถูกข้าม (LINE ไม่รับ text ว่าง)
+ * ปุ่ม: คัดลอก (clipboard) / เปิดลิงก์ (เฉพาะมี URL) / เสร็จแล้ว + ลบ (postback 'stash:done|trash:<id>' ให้ Edge Function จัดการ)
+ */
+function buildStashCarouselFlex_(items, appUrl) {
+  // LINE จำกัดข้อความ flex ~50 KB (นับเป็น UTF-8: ภาษาไทย 3 ไบต์/ตัว) — ปกติใช้ 500/1000 ตามสเปก ถ้าเกิน 45 KB
+  // (เช่น 10 รายการยาวภาษาไทยทั้งหมด) ค่อยๆ ลดความยาวข้อความ/clipboard ลงจนพอดี เพื่อไม่ให้ push ล้มเหลวทั้งก้อน
+  var limits = [[500, 1000], [500, 500], [300, 250], [200, 100]];
+  var flex;
+  for (var i = 0; i < limits.length; i++) {
+    flex = buildStashCarouselFlexSized_(items, appUrl, limits[i][0], limits[i][1]);
+    if (stashUtf8Len_(JSON.stringify(flex)) <= 45000) break;
+  }
+  return flex;
+}
+
+// ความยาว UTF-8 (ไบต์) ของสตริง — ไม่พึ่ง API ของ Apps Script เพื่อให้ทดสอบนอก GAS ได้
+function stashUtf8Len_(str) {
+  var n = 0;
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xD800 && c <= 0xDBFF) { n += 4; i++; }
+    else n += 3;
+  }
+  return n;
+}
+
+function buildStashCarouselFlexSized_(items, appUrl, textMax, clipMax) {
+  var bubbles = [];
+  (items || []).forEach(function (it) {
+    var raw = String(it.body == null ? '' : it.body).trim();
+    if (!raw) return;
+    var shown = raw.length > textMax ? raw.slice(0, textMax) + '…' : raw;
+    var clip = raw.length > clipMax ? raw.slice(0, clipMax) : raw;
+
+    var metaParts = [];
+    if (it.pinned) metaParts.push('📌');
+    if (it.kind === 'link') metaParts.push('🔗 ลิงก์');
+    var tags = (it.tags || []).slice(0, 3);
+    if (tags.length) metaParts.push(tags.map(function (t) { return '#' + t; }).join(' '));
+    var meta = metaParts.length ? metaParts.join(' · ') : 'โน้ต';
+
+    var footer = [
+      { type: 'button', style: 'secondary', height: 'sm',
+        action: { type: 'clipboard', label: 'คัดลอก', clipboardText: clip } }
+    ];
+    var urlMatch = /https?:\/\/[^\s]+/i.exec(raw);
+    if (urlMatch && urlMatch[0].length <= 1000) {
+      footer.push({ type: 'button', style: 'secondary', height: 'sm',
+        action: { type: 'uri', label: '🔗 เปิดลิงก์', uri: urlMatch[0] } });
+    }
+    footer.push({ type: 'button', style: 'primary', color: '#5b8a72', height: 'sm',
+      action: { type: 'postback', label: '✓ เสร็จแล้ว', data: 'stash:done:' + it.id } });
+    footer.push({ type: 'button', style: 'secondary', height: 'sm',
+      action: { type: 'postback', label: '🗑 ลบ', data: 'stash:trash:' + it.id } });
+
+    bubbles.push({
+      type: 'bubble',
+      size: 'kilo',
+      body: {
+        type: 'box', layout: 'vertical', spacing: 'sm',
+        contents: [
+          { type: 'text', text: meta, size: 'xs', color: '#888888', wrap: true },
+          { type: 'text', text: shown, wrap: true, maxLines: 8, size: 'sm' }
+        ]
+      },
+      footer: { type: 'box', layout: 'vertical', spacing: 'sm', contents: footer }
+    });
+  });
+
+  bubbles.push({
+    type: 'bubble',
+    size: 'kilo',
+    body: {
+      type: 'box', layout: 'vertical', spacing: 'sm',
+      contents: [
+        { type: 'text', text: '📥 Stash', weight: 'bold', size: 'lg' },
+        { type: 'text', text: 'ดูและจัดการทั้งหมดในแอพ', size: 'sm', color: '#888888', wrap: true }
+      ]
+    },
+    footer: {
+      type: 'box', layout: 'vertical',
+      contents: [
+        { type: 'button', style: 'primary', color: '#5b8a72', height: 'sm',
+          action: { type: 'uri', label: 'เปิด Stash', uri: appUrl } }
+      ]
+    }
+  });
+
+  return {
+    type: 'flex',
+    altText: '📥 Stash ของคุณ · ' + (items || []).length + ' รายการ',
+    contents: { type: 'carousel', contents: bubbles }
+  };
+}
+
 // ---------- สรุปงานประจำวัน (พอร์ตจาก sendDailySummary ใน Line.gs:237-262) ----------
 
 /**
@@ -69,7 +172,7 @@ function collectLineTasksSupabase_(workspace, todayIso, userId) {
  */
 function getLineRecipients_() {
   try {
-    var res = supabaseRequest_('GET', '/rest/v1/line_users?select=line_user_id,user_id,display_name,daily_summary', null, null);
+    var res = supabaseRequest_('GET', '/rest/v1/line_users?select=line_user_id,user_id,display_name,daily_summary,mode', null, null);
     var rows = JSON.parse(res.text);
     if (rows && rows.length > 0) return rows;
     Logger.log('ตาราง line_users ว่าง — ใช้เจ้าของคนเดียวแทน');
@@ -157,6 +260,20 @@ function sendDailySummarySupabase() {
       // ST1: ปิดสรุปงานรายคนด้วย line_users.daily_summary=false (undefined/ไม่มีคอลัมน์ เช่นเจ้าของจาก env fallback = ไม่ข้าม)
       if (r.daily_summary === false) {
         Logger.log('ข้ามการส่งสรุปงานให้ ' + name + ' (ปิดสรุปงานไว้ใน line_users.daily_summary)');
+        return;
+      }
+      // ST2: ผู้ใช้ mode='stash' ได้ Flex carousel ของ Stash ทุกวัน (ไม่ข้ามเสาร์-อาทิตย์ ไม่ใช่ Office-only) แทนสรุปงาน
+      if (r.mode === 'stash') {
+        var stashRes = supabaseRequest_('GET',
+          '/rest/v1/stash_items?select=id,body,kind,tags,pinned&user_id=eq.' + r.user_id +
+          '&trashed_at=is.null&order=pinned.desc,created_at.desc&limit=10', null, null);
+        var stashRows = JSON.parse(stashRes.text);
+        if (!stashRows || stashRows.length === 0) {
+          Logger.log('ข้าม Stash ของ ' + name + ' (ไม่มีรายการ)');
+          return;
+        }
+        pushLineFlex_(r.line_user_id, buildStashCarouselFlex_(stashRows, STASH_APP_URL_));
+        Logger.log('ส่ง Stash carousel ให้ ' + name + ' สำเร็จ: ' + stashRows.length + ' รายการ');
         return;
       }
       var isOwner = isOwnerRecipient_(r);
