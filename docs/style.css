@@ -1749,3 +1749,196 @@ body.select-mode .pane-someday {
 @media (max-width: 1023.98px) {
   .db-warning { margin: 10px 16px 0; }
 }
+
+/* ---------- ST1: Stash — ปุ่มบน topbar + แผงเต็มจอ (ใช้ตัวแปรสีเดิม) ---------- */
+.stash-tab-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-soft);
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stash-tab-btn[hidden] { display: none; }
+.stash-tab-btn.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+/* จอแคบ (375px): บีบ padding/ฟอนต์ของแท็บให้ 3 แท็บ + Someday/Dream/≡ อยู่แถวเดียวไม่ตกบรรทัด */
+@media (max-width: 400px) {
+  .stash-tab-btn { padding: 8px 6px; font-size: 12px; }
+  .tabs .tab-btn { padding: 8px 6px; font-size: 12px; }
+}
+
+/* ขณะเปิด Stash: ยก topbar เหนือแผงเพื่อให้เมนู ≡ ใช้ได้ แล้วซ่อนแถว 2 (capture form) ที่แผงทับอยู่ */
+body.stash-open .topbar { z-index: 55; }
+body.stash-open .topbar .capture-form,
+body.stash-open .topbar .status-line { display: none; }
+
+.stash-panel {
+  position: fixed;
+  inset: 0; /* top ถูกเซ็ตด้วย JS ให้เริ่มใต้ .topbar-row1 (positionStashPanel) */
+  background: var(--bg);
+  z-index: 50; /* ต่ำกว่า toast/queue-status (60) และ modal (70) */
+  display: flex;
+  flex-direction: column;
+}
+.stash-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.stash-header h3 { margin: 0; font-size: 17px; color: var(--text); }
+.stash-back {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px 0 4px;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.stash-inner {
+  flex: 1;
+  overflow-y: auto;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 12px 16px 40px;
+  box-sizing: border-box;
+}
+.stash-capture { display: flex; gap: 8px; align-items: stretch; }
+.stash-capture textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 56px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 16px; /* กัน iOS ซูมตอนโฟกัส */
+  font-family: inherit;
+  background: var(--surface);
+  color: var(--text);
+  resize: vertical;
+}
+.stash-capture textarea:focus,
+.stash-search:focus { outline: none; border-color: var(--accent); }
+.stash-save {
+  min-width: 64px;
+  min-height: 44px;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+}
+.stash-error { min-height: 18px; margin: 6px 0 4px; font-size: 13px; color: #b3402f; }
+.stash-search {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 16px;
+  background: var(--surface);
+  color: var(--text);
+  box-sizing: border-box;
+}
+.stash-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.stash-chip {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-soft);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stash-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stash-trash-note { font-size: 12.5px; color: var(--text-soft); margin: 0 0 10px; }
+.stash-list { display: flex; flex-direction: column; gap: 10px; }
+.stash-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  box-shadow: var(--shadow);
+}
+.stash-meta { font-size: 12px; color: var(--text-soft); margin-bottom: 6px; }
+.stash-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+.stash-body.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.stash-body a { color: var(--accent); text-decoration: underline; }
+.stash-more {
+  min-height: 40px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.stash-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.stash-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+}
+.stash-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.stash-act {
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.stash-act.pin.on { background: var(--accent-soft); border-color: var(--accent); }
+.stash-act.done { margin-left: auto; color: var(--accent); font-weight: 600; }
+.stash-act.delete { color: #b3402f; }
+.stash-edit-backdrop { z-index: 65; }
+.stash-edit-modal textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 16px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+  box-sizing: border-box;
+}
+.stash-edit-modal textarea:focus { outline: none; border-color: var(--accent); }

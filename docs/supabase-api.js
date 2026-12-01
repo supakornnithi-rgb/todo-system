@@ -265,8 +265,17 @@
     });
   }
 
+  // ST1: ดึง Stash ทั้งหมดของผู้ใช้ (ทั้งที่ใช้งานอยู่และในถังขยะ) — RLS กรองเฉพาะของตัวเอง ; คืนแถวดิบ (snake_case)
+  var STASH_COLUMNS = 'id,body,kind,tags,pinned,source,trashed_at,created_at,updated_at';
+  function actionGetStash() {
+    return paginateAll(function (from, to) {
+      return sb.from('stash_items').select(STASH_COLUMNS).order('created_at', { ascending: false }).range(from, to);
+    });
+  }
+
   function sbApiGet(params) {
     var action = params && params.action;
+    if (action === 'getStash') return actionGetStash(params);
     if (action === 'getBoard') return actionGetBoard(params);
     if (action === 'getProjectHistory') return actionGetProjectHistory(params);
     if (action === 'getDreams') return actionGetDreams(params);
@@ -438,8 +447,65 @@
     });
   }
 
+  // ---------- ST1: Stash writes ----------
+  // addStash: upsert idempotent ด้วย id ที่ client สุ่มมา (เหมือน addTask) แล้ว select แยกกลับมา
+  function actionAddStash(payload) {
+    return runQuery(
+      sb.from('stash_items').upsert(
+        { id: payload.id, body: payload.body, tags: payload.tags || [], source: 'app' },
+        { onConflict: 'id', ignoreDuplicates: true }
+      )
+    ).then(function (res) {
+      if (!res.ok) return res;
+      return runQuery(sb.from('stash_items').select(STASH_COLUMNS).eq('id', payload.id).single())
+        .then(function (res2) {
+          if (!res2.ok) return res2;
+          return { ok: true, result: res2.data };
+        });
+    });
+  }
+
+  // อัปเดตแถวเดียวแล้วคืนแถวใหม่ — 0 แถว = ยังไม่มีจริง (เช่น addStash ที่คู่กันยังไม่ confirm) ให้ queue retry
+  function stashPatch(id, patch) {
+    return runQuery(sb.from('stash_items').update(patch).eq('id', id).select(STASH_COLUMNS)).then(function (res) {
+      if (!res.ok) return res;
+      if (!res.data || res.data.length === 0) return { ok: false, error: 'ไม่พบรายการ (อาจยังบันทึกไม่เสร็จ)' };
+      return { ok: true, result: res.data[0] };
+    });
+  }
+
+  function actionUpdateStash(payload) {
+    var fields = payload.fields || {};
+    var patch = {};
+    if (fields.hasOwnProperty('body')) patch.body = fields.body;
+    if (fields.hasOwnProperty('tags')) patch.tags = fields.tags;
+    if (fields.hasOwnProperty('pinned')) patch.pinned = fields.pinned;
+    return stashPatch(payload.id, patch);
+  }
+
+  function actionTrashStash(payload) {
+    return stashPatch(payload.id, { trashed_at: new Date().toISOString() });
+  }
+
+  function actionRestoreStash(payload) {
+    return stashPatch(payload.id, { trashed_at: null });
+  }
+
+  // deleteStash: ลบถาวรด้วย id — 0 แถวก็ถือว่าสำเร็จ (idempotent)
+  function actionDeleteStash(payload) {
+    return runQuery(sb.from('stash_items').delete().eq('id', payload.id)).then(function (res) {
+      if (!res.ok) return res;
+      return { ok: true, result: { id: payload.id } };
+    });
+  }
+
   function sbApiPost(action, payload) {
     payload = payload || {};
+    if (action === 'addStash') return actionAddStash(payload);
+    if (action === 'updateStash') return actionUpdateStash(payload);
+    if (action === 'trashStash') return actionTrashStash(payload);
+    if (action === 'restoreStash') return actionRestoreStash(payload);
+    if (action === 'deleteStash') return actionDeleteStash(payload);
     if (action === 'addTask') return actionAddTask(payload);
     if (action === 'updateTask') return actionUpdateTask(payload);
     if (action === 'setTaskOrder') return actionSetTaskOrder(payload);
@@ -455,12 +521,16 @@
   // ---------- realtime ----------
   // subscribe ช่องเดียว รับทุก event (*) ของ tasks/subtasks/projects — ไม่ต้องแยกจัดการทีละ event เพราะ
   // เราแค่อยากรู้ว่า "มีอะไรเปลี่ยน" แล้วให้ app.js ไป pollBoard() ดึงข้อมูลจริงมาทับเองแบบ debounce
-  function sbSubscribeChanges(onChange) {
+  // ST1: onStashChange (ไม่บังคับ) ถูกเรียกเฉพาะ event ของ stash_items ช่องเดียวกัน — onChange ของบอร์ดไม่โดนแตะ
+  function sbSubscribeChanges(onChange, onStashChange) {
     var channel = sb.channel('l2p4-board-changes')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, onChange)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'subtasks' }, onChange)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, onChange)
-      .subscribe();
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, onChange);
+    if (typeof onStashChange === 'function') {
+      channel = channel.on('postgres_changes', { event: '*', schema: 'public', table: 'stash_items' }, onStashChange);
+    }
+    channel = channel.subscribe();
     return function unsubscribe() { sb.removeChannel(channel); };
   }
 
@@ -487,6 +557,14 @@
   window.sbApiPost = sbApiPost;
   window.sbSubscribeChanges = sbSubscribeChanges;
   window.sbGetSession = sbGetSession;
+  // ST1: โหมดของผู้ใช้ที่ล็อกอิน ('stash' เฉพาะเมื่ออ่านแถวตัวเองจาก line_users ได้และ mode='stash') — ผิดพลาด = 'tasks'
+  window.sbGetLineMode = function () {
+    return Promise.resolve(sb.from('line_users').select('mode')).then(function (res) {
+      if (!res || res.error || !res.data) return 'tasks';
+      for (var i = 0; i < res.data.length; i++) { if (res.data[i] && res.data[i].mode === 'stash') return 'stash'; }
+      return 'tasks';
+    }).catch(function () { return 'tasks'; });
+  };
   window.sbSignIn = sbSignIn;
   window.sbSignOut = sbSignOut;
   window.sbUpdatePassword = sbUpdatePassword;
